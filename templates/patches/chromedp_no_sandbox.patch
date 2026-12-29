@@ -1,0 +1,16 @@
+diff --git a/src/go/cmd/zabbix_web_service/pdf_report_creator.go b/src/go/cmd/zabbix_web_service/pdf_report_creator.go
+--- a/src/go/cmd/zabbix_web_service/pdf_report_creator.go
++++ b/src/go/cmd/zabbix_web_service/pdf_report_creator.go
+@@ -180,7 +180,11 @@
+ 		return
+ 	}
+ 
+-	opts := chromedp.DefaultExecAllocatorOptions[:]
++	opts := append(chromedp.DefaultExecAllocatorOptions[:],
++		chromedp.DisableGPU,
++		chromedp.NoSandbox,
++		chromedp.Flag("disable-setuid-sandbox", true),
++	)
+ 
+ 	opts = append(opts, chromedp.Env(
+ 		"BREAKPAD_DUMP_LOCATION="+h.breakpadDumpDir,

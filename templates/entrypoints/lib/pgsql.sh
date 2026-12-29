@@ -12,7 +12,7 @@ set_pg_env() {
         export PGOPTIONS="--search_path=${DB_SERVER_SCHEMA}"
     fi
 
-    [ "${ZBX_DB_ENCRYPTION:-}" = "true" ] && export ZBX_DBTLSCONNECT=required
+    set_frontend_db_tls
 
     if [ -n "${ZBX_DBTLSCONNECT:-}" ]; then
         local pg_sslmode
@@ -56,7 +56,7 @@ check_db_variables() {
 }
 
 check_db_connect() {
-    local use_vault="${1:-false}"
+    local connection_error
     local wait_timeout=5
 
     info "********************"
@@ -75,21 +75,25 @@ check_db_connect() {
     fi
     info "********************"
 
-    if [ -n "${ZBX_VAULT:-}" ] && [ "$use_vault" = "true" ]; then
+    if [ -n "${ZBX_VAULTDBPATH:-}" ]; then
         unset DB_SERVER_ZBX_USER
         unset DB_SERVER_ZBX_PASS
 
         info "***** Connecting to vault... ******"
-        get_vault_secrets
+        resolve_vault_db_credentials
+        DB_SERVER_ROOT_USER="${DB_SERVER_ZBX_USER}"
     fi
 
     set_pg_env
 
     while :; do
-        psql "${psql_connect_args[@]}" --username "${DB_SERVER_ROOT_USER}" --list --quiet >/dev/null 2>&1 && break
-        psql "${psql_connect_args[@]}" --username "${DB_SERVER_ROOT_USER}" --list --dbname "${DB_SERVER_DBNAME}" --quiet >/dev/null 2>&1 && break
+        connection_error="$(psql "${psql_connect_args[@]}" --username "${DB_SERVER_ROOT_USER}" \
+            --list --quiet 2>&1 >/dev/null)" && break
+        connection_error="$(psql "${psql_connect_args[@]}" --username "${DB_SERVER_ROOT_USER}" \
+            --list --dbname "${DB_SERVER_DBNAME}" --quiet 2>&1 >/dev/null)" && break
 
-        info "**** PostgreSQL server is not available. Waiting ${wait_timeout} seconds..."
+        connection_error="${connection_error##*$'\n'}"
+        info "**** PostgreSQL connection failed: ${connection_error}. Waiting ${wait_timeout} seconds..."
         sleep "${wait_timeout}"
     done
 
@@ -125,7 +129,7 @@ exec_sql_file() {
         command="zcat"
     fi
 
-    "$command" "$sql_script" | psql --quiet \
+    "$command" "$sql_script" | psql --quiet --set=ON_ERROR_STOP=1 \
         "${psql_connect_args[@]}" \
         --username "${DB_SERVER_ZBX_USER}" \
         --dbname "${DB_SERVER_DBNAME}" >/dev/null || exit 1

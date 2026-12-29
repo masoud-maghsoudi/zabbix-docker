@@ -30,7 +30,7 @@ set_mysql_cli() {
 set_mysql_tls_args() {
     MYSQL_TLS_ARGS=()
 
-    [ "${ZBX_DB_ENCRYPTION:-}" = "true" ] && export ZBX_DBTLSCONNECT=required
+    set_frontend_db_tls
 
     if [ -n "${ZBX_DBTLSCONNECT:-}" ]; then
         if [ "${DB_ENGINE}" = "mariadb" ]; then
@@ -84,12 +84,14 @@ check_db_variables() {
     file_env MYSQL_ROOT_USER
     file_env MYSQL_ROOT_PASSWORD
 
-    if [ -z "${MYSQL_USER:-}" ] && [ "${MYSQL_RANDOM_ROOT_PASSWORD:-}" = "true" ]; then
-        error "**** Impossible to use MySQL server because of unknown Zabbix user and random 'root' password"
-    fi
+    if [ -z "${MYSQL_USER:-}" ] && [ -z "${ZBX_VAULTDBPATH:-}" ]; then
+        if [ "${MYSQL_RANDOM_ROOT_PASSWORD:-}" = "true" ]; then
+            error "**** Impossible to use MySQL server because of unknown Zabbix user and random 'root' password"
+        fi
 
-    if [ -z "${MYSQL_USER:-}" ] && [ -z "${MYSQL_ROOT_PASSWORD:-}" ] && [ "${MYSQL_ALLOW_EMPTY_PASSWORD:-}" != "true" ] && [ -z "${ZBX_VAULT:-}" ]; then
-        error "*** Impossible to use MySQL server because 'root' password is not defined, external vault is not configured and empty password is not allowed"
+        if [ -z "${MYSQL_ROOT_PASSWORD:-}" ] && [ "${MYSQL_ALLOW_EMPTY_PASSWORD:-}" != "true" ]; then
+            error "*** Impossible to use MySQL server because 'root' password is not defined, external vault is not configured and empty password is not allowed"
+        fi
     fi
 
     if [ "${MYSQL_ALLOW_EMPTY_PASSWORD:-}" = "true" ] || [ -n "${MYSQL_ROOT_PASSWORD:-}" ]; then
@@ -114,7 +116,7 @@ check_db_variables() {
 }
 
 check_db_connect() {
-    local use_vault="${1:-false}"
+    local connection_error
     local wait_timeout=5
 
     info "********************"
@@ -136,25 +138,33 @@ check_db_connect() {
     fi
     info "********************"
 
-    if [ -n "${ZBX_VAULT:-}" ] && [ "$use_vault" = "true" ]; then
+    if [ -n "${ZBX_VAULTDBPATH:-}" ]; then
         unset DB_SERVER_ZBX_USER
         unset DB_SERVER_ZBX_PASS
 
         info "***** Connecting to vault... ******"
-        get_vault_secrets
+        resolve_vault_db_credentials
+
+        if [ "${USE_DB_ROOT_USER}" = "true" ]; then
+            CREATE_ZBX_DB_USER=true
+        else
+            DB_SERVER_ROOT_USER="${DB_SERVER_ZBX_USER}"
+            DB_SERVER_ROOT_PASS="${DB_SERVER_ZBX_PASS}"
+        fi
     fi
 
     set_mysql_tls_args
     set_mysql_auth_env
 
-    while ! "$MYSQL_ADMIN_BIN" ping \
+    while ! connection_error="$("$MYSQL_ADMIN_BIN" ping \
         "${mysql_connect_args[@]}" \
         -u "${DB_SERVER_ROOT_USER}" \
         --silent \
         "${MYSQL_EXTRA_ARGS[@]}" \
         --connect_timeout=10 \
-        "${MYSQL_TLS_ARGS[@]}" >/dev/null 2>&1; do
-        info "**** MySQL server is not available. Waiting ${wait_timeout} seconds..."
+        "${MYSQL_TLS_ARGS[@]}" 2>&1 >/dev/null)"; do
+        connection_error="${connection_error##*$'\n'}"
+        info "**** MySQL connection failed: ${connection_error}. Waiting ${wait_timeout} seconds..."
         sleep "$wait_timeout"
     done
 
@@ -264,8 +274,8 @@ create_db_schema() {
     if [ -z "${ZBX_DB_VERSION:-}" ]; then
         info "** Creating '${DB_SERVER_DBNAME}' schema in MySQL"
         exec_sql_file "${db_schema_file}"
-        info "** Database schema successfully created!"
-
         apply_db_scripts
+
+        info "** Database schema successfully created!"
     fi
 }

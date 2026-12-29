@@ -6,7 +6,7 @@
 variable "OS" {
   type        = string
   default     = "alpine"
-  description = "Base Operating System for building images. Allowed: alpine|centos|ol|ubuntu"
+  description = "Base Operating System for building images. Allowed: alpine|centos|ol|ubuntu|rhel"
 }
 
 variable "ZBX_VERSION" {
@@ -23,8 +23,8 @@ variable "GIT_BRANCH" {
 
 variable "OS_BASE_IMAGE" {
   type        = string
-  default     = "alpine:3.24"
-  description = "Base image for images. Passed to Dockerfiles as OS_BASE_IMAGE"
+  default     = ""
+  description = "Optional override for the base image declared in each Dockerfile"
 }
 
 variable "ZBX_IMAGE_TAG" {
@@ -73,30 +73,28 @@ group "builder-sqlite3" {
 }
 
 group "runtime-mysql-all" {
-  targets = [
+  targets = concat([
     "agent",
     "agent2",
     "java-gateway",
     "web-service",
     "server-mysql",
     "web-nginx-mysql",
-    "web-apache-mysql",
     "proxy-mysql",
     "snmptraps",
-  ]
+  ], OS == "rhel" ? [] : ["web-apache-mysql"])
 }
 
 group "runtime-pgsql-all" {
-  targets = [
+  targets = concat([
     "agent",
     "agent2",
     "java-gateway",
     "web-service",
     "server-pgsql",
     "web-nginx-pgsql",
-    "web-apache-pgsql",
     "snmptraps",
-  ]
+  ], OS == "rhel" ? [] : ["web-apache-pgsql"])
 }
 
 group "runtime-mysql-minimal" {
@@ -146,7 +144,8 @@ group "default" {
 // ----- Common templates -----
 target "_common" {
   args = {
-    OS_BASE_IMAGE         = OS_BASE_IMAGE
+    OS_BASE_IMAGE         = notequal(OS_BASE_IMAGE, "") ? OS_BASE_IMAGE : null
+    ZBX_VERSION           = notequal(ZBX_VERSION, "7.4") ? ZBX_VERSION : null
     BUILDKIT_INLINE_CACHE = "1"
   }
 
@@ -159,11 +158,13 @@ target "_builder_common" {
 
   contexts = {
     config_templates = "templates/config"
+    patches          = "templates/patches"
+    sbom             = "templates/sbom"
     sources          = "sources"
   }
 
   args = {
-    BUILD_BASE_IMAGE = "${ZBX_IMAGE_NAMESPACE}zabbix-build-base:${ZBX_IMAGE_TAG}"
+    BUILD_BASE_IMAGE = "${ZBX_IMAGE_NAMESPACE}${ZBX_IMAGE_PREFIX}build-base:${ZBX_IMAGE_TAG}"
     GIT_BRANCH       = notequal(GIT_BRANCH, "") ? GIT_BRANCH : null
   }
 }

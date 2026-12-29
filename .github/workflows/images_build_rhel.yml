@@ -8,15 +8,22 @@ on:
       - '[0-9]+.[0-9]+'
       - 'trunk'
     paths:
-      - 'Dockerfiles/*/rhel/*'
+      - 'Dockerfiles/*/rhel/**'
       - 'build.json'
       - '!**/README.md'
       - '!**/README.html'
       - '.github/workflows/images_build_rhel.yml'
+      - '.github/actions/get-branch-info/**'
+      - '.github/actions/get-rhel-registry-password/**'
+      - 'templates/config/**'
+      - '!templates/config/*_windows/**'
       - 'templates/entrypoints/*.sh'
       - 'templates/entrypoints/lib/**'
       - '!templates/entrypoints/web-apache-*.sh'
       - '!templates/entrypoints/lib/apache.sh'
+      - 'templates/patches/**'
+      - 'templates/sbom/**'
+      - 'templates/scripts/**'
   workflow_dispatch:
     inputs:
       publish_images:
@@ -24,9 +31,6 @@ on:
         required: true
         default: false
         type: boolean
-      trunk_version:
-        description: 'Specify trunk major version'
-        type: string
 
 concurrency:
   group: rhel-build-${{ github.workflow }}-${{ github.ref }}
@@ -40,7 +44,6 @@ permissions:
   contents: read
 
 env:
-  AUTO_PUSH_IMAGES: ${{ (! contains(fromJSON('["push"]'), github.event_name) && vars.AUTO_PUSH_IMAGES) || (contains(fromJSON('["workflow_dispatch"]'), github.event_name) && inputs.publish_images == 'true' ) }}
   LATEST_BRANCH: ${{ github.event.repository.default_branch }}
 
   IMAGES_PREFIX: "zabbix-"
@@ -60,21 +63,24 @@ env:
 jobs:
   init_build:
     name: Initialize build
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     permissions:
       contents: read
     outputs:
+      publish_images: >-
+        ${{ (github.event_name == 'release' && vars.AUTO_PUSH_IMAGES == 'true') ||
+            (github.event_name == 'workflow_dispatch' && inputs.publish_images) }}
       platforms: ${{ steps.platform_list.outputs.list }}
       builders: ${{ steps.builders.outputs.list }}
       components: ${{ steps.components.outputs.list }}
       is_default_branch: ${{ steps.branch_info.outputs.is_default_branch }}
       current_branch: ${{ steps.branch_info.outputs.current_branch }}
       sha_short: ${{ steps.branch_info.outputs.sha_short }}
-      secret_prefix: ${{ steps.branch_info.outputs.secret_prefix }}
+      rhel_projects: ${{ steps.rhel_projects.outputs.list }}
 
     steps:
       - name: Block egress traffic
-        uses: step-security/harden-runner@05e31511f85b41b11d1cf0ef85d0992719546e2c # v2.21.0
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           disable-sudo: true
           egress-policy: block
@@ -106,7 +112,9 @@ jobs:
         env:
           MATRIX_FILE: ${{ env.MATRIX_FILE }}
         run: |
-          platform_list="$(jq -c '.["os-linux"].rhel' "$MATRIX_FILE")"
+          platform_list="$(jq -ce '
+            .platforms.rhel as $rhel | [$rhel.imagePlatforms[] | split("/")[1] | $rhel.runnerLabels[.]]
+          ' "$MATRIX_FILE")"
 
           echo "::group::Platform List"
           echo "$platform_list"
@@ -121,9 +129,9 @@ jobs:
         run: |
           builder_list="$(jq -c '
             [.components
-             | map_values(select(.rhel == true))
-             | values[].base]
-            | map(select(length > 0))
+             | map_values(select(.platforms | index("rhel")))
+             | values[].builder]
+            | map(select(. != null))
             | unique
           ' "$MATRIX_FILE")"
 
@@ -140,7 +148,7 @@ jobs:
         run: |
           component_list="$(jq -c '
             .components
-            | map_values(select(.rhel == true))
+            | map_values(select(.platforms | index("rhel")))
             | keys
           ' "$MATRIX_FILE")"
 
@@ -150,11 +158,23 @@ jobs:
 
           echo "list=$component_list" >> "$GITHUB_OUTPUT"
 
+      - name: Prepare Red Hat certification projects
+        id: rhel_projects
+        env:
+          MATRIX_FILE: ${{ env.MATRIX_FILE }}
+        run: |
+          projects="$(jq -c '.platforms.rhel.certificationProjects // {}' "$MATRIX_FILE")"
+
+          echo "::group::Red Hat certification projects"
+          echo "$projects"
+          echo "::endgroup::"
+
+          echo "list=$projects" >> "$GITHUB_OUTPUT"
+
       - name: Get branch info
         id: branch_info
         uses: ./.github/actions/get-branch-info
         with:
-          trunk_version: ${{ inputs.trunk_version }}
           trunk_git_branch: ${{ env.TRUNK_GIT_BRANCH }}
 
   build_base:
@@ -193,7 +213,7 @@ jobs:
 
       - name: Build image
         id: build_image
-        uses: redhat-actions/buildah-build@3a51aade9afa17e5c78256bcbe2e1ee08c7b995b # v3.0.2
+        uses: redhat-actions/buildah-build@fe349219661724c38ee6c7c550cf888f5516b32e # v3.2.0
         with:
           context: ${{ format('{0}/{1}/rhel', env.DOCKERFILES_DIRECTORY, matrix.build) }}
           layers: false
@@ -228,7 +248,7 @@ jobs:
           echo "image_tag=$IMAGE_TAG" >> "$GITHUB_OUTPUT"
 
       - name: Upload artifact metadata
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           path: |
             ${{ env.BASE_BUILD_NAME }}_${{ matrix.arch }}_tag_id
@@ -311,7 +331,7 @@ jobs:
           echo "arch=${ARCH,,}" >> "$GITHUB_OUTPUT"
 
       - name: Download artifact metadata of ${{ env.BASE_BUILD_NAME }}:${{ matrix.arch }}
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ${{ env.BASE_BUILD_NAME }}-${{ matrix.arch }}-${{ github.run_id }}
 
@@ -367,7 +387,7 @@ jobs:
 
       - name: Build image
         id: build_image
-        uses: redhat-actions/buildah-build@3a51aade9afa17e5c78256bcbe2e1ee08c7b995b # v3.0.2
+        uses: redhat-actions/buildah-build@fe349219661724c38ee6c7c550cf888f5516b32e # v3.2.0
         with:
           context: ${{ format('{0}/{1}/rhel', env.DOCKERFILES_DIRECTORY, matrix.build) }}
           layers: false
@@ -379,6 +399,8 @@ jobs:
             --iidfile=${{ github.workspace }}/iidfile
             --build-context sources=./sources/
             --build-context config_templates=./templates/config/
+            --build-context patches=./templates/patches/
+            --build-context sbom=./templates/sbom/
 
       - name: Save image metadata
         id: image_metadata
@@ -404,7 +426,7 @@ jobs:
           echo "image_tag=$IMAGE_TAG" >> "$GITHUB_OUTPUT"
 
       - name: Upload artifact metadata
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           path: |
             ${{ matrix.build }}_${{ matrix.arch }}_tag_id
@@ -471,26 +493,14 @@ jobs:
     runs-on: [self-hosted, linux, "${{ matrix.arch }}"]
     permissions:
       contents: read
+    env:
+      RHEL_PROJECT: ${{ fromJSON(needs.init_build.outputs.rhel_projects)[matrix.build] || matrix.build }}
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 1
-
-      - name: Format variables
-        id: var_format
-        env:
-          MATRIX_BUILD: ${{ matrix.build }}
-        run: |
-          matrix_build="${MATRIX_BUILD^^}"
-          matrix_build="${matrix_build//-/_}"
-
-          echo "::group::Result"
-          echo "matrix_build=${matrix_build}"
-          echo "::endgroup::"
-
-          echo "matrix_build=${matrix_build}" >> "$GITHUB_OUTPUT"
 
       - name: Normalize architecture
         id: platform
@@ -515,7 +525,7 @@ jobs:
           MATRIX_BUILD: ${{ matrix.build }}
           MATRIX_FILE: ${{ env.MATRIX_FILE }}
         run: |
-          build_base="$(jq -r ".components.\"$MATRIX_BUILD\".base" "$MATRIX_FILE")"
+          build_base="$(jq -er --arg build "$MATRIX_BUILD" '.components[$build].builder' "$MATRIX_FILE")"
           [[ -n "$build_base" && "$build_base" != "null" ]] || { echo "::error::Base image is not defined for $MATRIX_BUILD"; exit 1; }
 
           echo "::group::Base Build Image"
@@ -526,7 +536,7 @@ jobs:
 
       - name: Download artifact metadata of ${{ steps.build_base_image.outputs.build_base }}:${{ matrix.arch }}
         if: ${{ matrix.build != 'snmptraps' }}
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ${{ steps.build_base_image.outputs.build_base }}-${{ matrix.arch }}-${{ github.run_id }}
 
@@ -577,7 +587,7 @@ jobs:
         id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
-          images: ${{ env.REGISTRY }}/${{ env.REGISTRY_NAMESPACE }}/${{ secrets[format('{0}_{1}_PROJECT', needs.init_build.outputs.secret_prefix, steps.var_format.outputs.matrix_build)] || matrix.build }}
+          images: ${{ env.REGISTRY }}/${{ env.REGISTRY_NAMESPACE }}/${{ env.RHEL_PROJECT }}
           tags: |
             type=sha,format=long
           flavor: |
@@ -587,7 +597,7 @@ jobs:
       - name: Build image
         id: build_image
         if: ${{ matrix.build != 'snmptraps' }}
-        uses: redhat-actions/buildah-build@3a51aade9afa17e5c78256bcbe2e1ee08c7b995b # v3.0.2
+        uses: redhat-actions/buildah-build@fe349219661724c38ee6c7c550cf888f5516b32e # v3.2.0
         with:
           context: ${{ format('{0}/{1}/rhel', env.DOCKERFILES_DIRECTORY, matrix.build) }}
           layers: false
@@ -606,7 +616,7 @@ jobs:
       - name: Build snmptraps image
         id: build_image_snmptraps
         if: ${{ matrix.build == 'snmptraps' }}
-        uses: redhat-actions/buildah-build@3a51aade9afa17e5c78256bcbe2e1ee08c7b995b # v3.0.2
+        uses: redhat-actions/buildah-build@fe349219661724c38ee6c7c550cf888f5516b32e # v3.2.0
         with:
           context: ${{ format('{0}/{1}/rhel', env.DOCKERFILES_DIRECTORY, matrix.build) }}
           layers: false
@@ -622,27 +632,26 @@ jobs:
             --build-context entrypoints=./templates/entrypoints
             --build-context scripts=./templates/scripts/snmptraps
 
-      - name: Validate registry secrets
-        if: ${{ env.AUTO_PUSH_IMAGES == 'true' }}
-        env:
-          PROJECT_NAME: ${{ secrets[format('{0}_{1}_PROJECT', needs.init_build.outputs.secret_prefix, steps.var_format.outputs.matrix_build)] }}
-          PROJECT_SECRET: ${{ secrets[format('{0}_{1}_SECRET', needs.init_build.outputs.secret_prefix, steps.var_format.outputs.matrix_build)] }}
-        run: |
-          [[ -n "${PROJECT_NAME:-}" ]] || { echo "::error::Registry project secret is missing"; exit 1; }
-          [[ -n "${PROJECT_SECRET:-}" ]] || { echo "::error::Registry robot secret is missing"; exit 1; }
+      - name: Get registry credentials
+        id: registry_credentials
+        if: ${{ needs.init_build.outputs.publish_images == 'true' }}
+        uses: ./.github/actions/get-rhel-registry-password
+        with:
+          project: ${{ env.RHEL_PROJECT }}
+          api_token: ${{ secrets.REDHAT_API_TOKEN }}
 
       - name: Log in to ${{ env.REGISTRY }}
         uses: redhat-actions/podman-login@50c2d9a331bb67c8fdab99b86455fad05e2e3252 # v2.0
-        if: ${{ env.AUTO_PUSH_IMAGES == 'true' }}
+        if: ${{ needs.init_build.outputs.publish_images == 'true' }}
         with:
-          username: ${{ format('redhat-isv-containers+{0}-robot', secrets[format('{0}_{1}_PROJECT', needs.init_build.outputs.secret_prefix, steps.var_format.outputs.matrix_build)]) }}
-          password: ${{ secrets[format('{0}_{1}_SECRET', needs.init_build.outputs.secret_prefix, steps.var_format.outputs.matrix_build)] }}
+          username: ${{ format('redhat-isv-containers+{0}-robot', env.RHEL_PROJECT) }}
+          password: ${{ steps.registry_credentials.outputs.password }}
           registry: ${{ env.REGISTRY }}
           auth_file_path: /tmp/.docker_${{ matrix.build }}_${{ matrix.arch }}_${{ needs.init_build.outputs.sha_short }}
 
       - name: Push architecture image
-        if: ${{ env.AUTO_PUSH_IMAGES == 'true' }}
-        uses: redhat-actions/push-to-registry@94ade333c38ecc0e60e94785125d9a52ca423b37 # v3.0.0
+        if: ${{ needs.init_build.outputs.publish_images == 'true' }}
+        uses: redhat-actions/push-to-registry@8574edeb4472e7345a0730cd12948183718000d3 # v3.0.1
         with:
           tags: ${{ steps.meta.outputs.tags }}
 
@@ -698,19 +707,21 @@ jobs:
   publish_manifests:
     timeout-minutes: 45
     needs: ["build_images", "init_build"]
-    if: ${{ (! contains(fromJSON('["push"]'), github.event_name) && vars.AUTO_PUSH_IMAGES) || (contains(fromJSON('["workflow_dispatch"]'), github.event_name) && inputs.publish_images == 'true' ) }}
+    if: ${{ needs.init_build.outputs.publish_images == 'true' }}
     name: Publish and certify ${{ matrix.build }} manifest
     strategy:
       fail-fast: false
       matrix:
         build: ${{ fromJson(needs.init_build.outputs.components) }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     permissions:
       contents: read
+    env:
+      RHEL_PROJECT: ${{ fromJSON(needs.init_build.outputs.rhel_projects)[matrix.build] }}
 
     steps:
       - name: Block egress traffic
-        uses: step-security/harden-runner@05e31511f85b41b11d1cf0ef85d0992719546e2c # v2.21.0
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           disable-sudo: true
           egress-policy: block
@@ -718,40 +729,30 @@ jobs:
             api.github.com:443
             auth.docker.io:443
             catalog.redhat.com:443
+            github.com:443
             cdn01.quay.io:443
             production.cloudfront.docker.com:443
             quay.io:443
             registry-1.docker.io:443
 
-      - name: Format variables
-        id: var_format
-        env:
-          MATRIX_BUILD: ${{ matrix.build }}
-        run: |
-          matrix_build="${MATRIX_BUILD^^}"
-          matrix_build="${matrix_build//-/_}"
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+          sparse-checkout: .github/actions
 
-          echo "::group::Result"
-          echo "matrix_build=${matrix_build}"
-          echo "::endgroup::"
-
-          echo "matrix_build=${matrix_build}" >> "$GITHUB_OUTPUT"
-
-      - name: Validate registry and certification secrets
-        env:
-          PROJECT_NAME: ${{ secrets[format('{0}_{1}_PROJECT', needs.init_build.outputs.secret_prefix, steps.var_format.outputs.matrix_build)] }}
-          PROJECT_SECRET: ${{ secrets[format('{0}_{1}_SECRET', needs.init_build.outputs.secret_prefix, steps.var_format.outputs.matrix_build)] }}
-          PYXIS_API_TOKEN: ${{ secrets.REDHAT_API_TOKEN }}
-        run: |
-          [[ -n "${PROJECT_NAME:-}" ]] || { echo "::error::Registry project secret is missing"; exit 1; }
-          [[ -n "${PROJECT_SECRET:-}" ]] || { echo "::error::Registry robot secret is missing"; exit 1; }
-          [[ -n "${PYXIS_API_TOKEN:-}" ]] || { echo "::error::Red Hat API token is missing"; exit 1; }
+      - name: Get registry credentials
+        id: registry_credentials
+        uses: ./.github/actions/get-rhel-registry-password
+        with:
+          project: ${{ env.RHEL_PROJECT }}
+          api_token: ${{ secrets.REDHAT_API_TOKEN }}
 
       - name: Generate public tags
         id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
-          images: ${{ env.REGISTRY }}/${{ env.REGISTRY_NAMESPACE }}/${{ secrets[format('{0}_{1}_PROJECT', needs.init_build.outputs.secret_prefix, steps.var_format.outputs.matrix_build)] }}
+          images: ${{ env.REGISTRY }}/${{ env.REGISTRY_NAMESPACE }}/${{ env.RHEL_PROJECT }}
           tags: |
             type=semver,pattern={{version}}
             type=sha
@@ -762,7 +763,7 @@ jobs:
         id: meta_amd64
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
-          images: ${{ env.REGISTRY }}/${{ env.REGISTRY_NAMESPACE }}/${{ secrets[format('{0}_{1}_PROJECT', needs.init_build.outputs.secret_prefix, steps.var_format.outputs.matrix_build)] }}
+          images: ${{ env.REGISTRY }}/${{ env.REGISTRY_NAMESPACE }}/${{ env.RHEL_PROJECT }}
           tags: |
             type=sha,format=long
           flavor: |
@@ -773,7 +774,7 @@ jobs:
         id: meta_arm64
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
-          images: ${{ env.REGISTRY }}/${{ env.REGISTRY_NAMESPACE }}/${{ secrets[format('{0}_{1}_PROJECT', needs.init_build.outputs.secret_prefix, steps.var_format.outputs.matrix_build)] }}
+          images: ${{ env.REGISTRY }}/${{ env.REGISTRY_NAMESPACE }}/${{ env.RHEL_PROJECT }}
           tags: |
             type=sha,format=long
           flavor: |
@@ -781,20 +782,20 @@ jobs:
             suffix=-arm64
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@37fe631027851001ddb9b187196cc803df7f5f0e # v4.3.0
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: Log in to ${{ env.REGISTRY }}
-        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         env:
           DOCKER_CONFIG: ${{ runner.temp }}/docker-config
         with:
-          username: ${{ format('redhat-isv-containers+{0}-robot', secrets[format('{0}_{1}_PROJECT', needs.init_build.outputs.secret_prefix, steps.var_format.outputs.matrix_build)]) }}
-          password: ${{ secrets[format('{0}_{1}_SECRET', needs.init_build.outputs.secret_prefix, steps.var_format.outputs.matrix_build)] }}
+          username: ${{ format('redhat-isv-containers+{0}-robot', env.RHEL_PROJECT) }}
+          password: ${{ steps.registry_credentials.outputs.password }}
           registry: ${{ env.REGISTRY }}
 
       - name: Create and push multiarch manifest
         id: manifest
-        uses: int128/docker-manifest-create-action@1e15cac7af24af7153ff7968c09072d61bb4456b # v2.26.0
+        uses: int128/docker-manifest-create-action@3017ee3111145ac278bd27bf53b934f73def55af # v2.31.0
         env:
           DOCKER_CONFIG: ${{ runner.temp }}/docker-config
         with:
@@ -806,7 +807,7 @@ jobs:
       - name: Preflight certification
         env:
           DOCKER_CONFIG: ${{ runner.temp }}/docker-config
-          PFLT_CERTIFICATION_COMPONENT_ID: ${{ secrets[format('{0}_{1}_PROJECT', needs.init_build.outputs.secret_prefix, steps.var_format.outputs.matrix_build)] }}
+          PFLT_CERTIFICATION_COMPONENT_ID: ${{ env.RHEL_PROJECT }}
           PFLT_PYXIS_API_TOKEN: ${{ secrets.REDHAT_API_TOKEN }}
           PFLT_ARTIFACTS: ${{ runner.temp }}/preflight-artifacts
           PFLT_LOGLEVEL: ${{ env.PFLT_LOGLEVEL }}

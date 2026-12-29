@@ -20,9 +20,11 @@ services:
    - ${DATA_DIRECTORY}/var/lib/zabbix/mibs:/var/lib/zabbix/mibs:ro
    - ${DATA_DIRECTORY}/var/lib/zabbix/ssl/certs:/var/lib/zabbix/ssl/certs:ro
    - ${DATA_DIRECTORY}/var/lib/zabbix/ssl/keys:/var/lib/zabbix/ssl/keys:ro
-   - ${DATA_DIRECTORY}/var/lib/zabbix/ssl/ssl_ca:/var/lib/zabbix/ssl/ssl_ca:rw
+   - ${DATA_DIRECTORY}/var/lib/zabbix/ssl/ssl_ca:/var/lib/zabbix/ssl/ssl_ca:ro
    - snmptraps:/var/lib/zabbix/snmptraps:ro
-  tmpfs: /tmp
+  tmpfs:
+   - /tmp
+   - /var/lib/zabbix/ssl/ssl_ca_internal
   ulimits:
    nproc: 65535
    nofile:
@@ -36,11 +38,6 @@ services:
     reservations:
       cpus: '0.5'
       memory: 512M
-  env_file:
-   - path: ${ENV_VARS_DIRECTORY}/.env_srv
-     required: true
-   - path: ${ENV_VARS_DIRECTORY}/.env_srv_override
-     required: false
   networks:
    database:
      aliases:
@@ -74,14 +71,18 @@ services:
    - /etc/localtime:/etc/localtime:ro
    - ${DATA_DIRECTORY}/var/lib/zabbix/dbscripts:/var/lib/zabbix/dbscripts:ro
    - ${DATA_DIRECTORY}/var/lib/zabbix/enc:/var/lib/zabbix/enc:ro
+   - ${DATA_DIRECTORY}/var/lib/zabbix/ssl/certs:/var/lib/zabbix/ssl/certs:ro
+   - ${DATA_DIRECTORY}/var/lib/zabbix/ssl/keys:/var/lib/zabbix/ssl/keys:ro
 #   - mysql_socket:/var/run/mysqld/
   command: init_db_only
   tmpfs: /tmp
-  env_file:
+  env_file: &server-mysql-env
    - path: ${ENV_VARS_DIRECTORY}/.env_db_mysql
      required: true
    - path: ${ENV_VARS_DIRECTORY}/.env_srv
      required: true
+   - path: ${ENV_VARS_DIRECTORY}/.env_srv_override
+     required: false
   secrets:
    - MYSQL_USER
    - MYSQL_PASSWORD
@@ -103,17 +104,21 @@ services:
   restart: no
   volumes:
    - ${DATA_DIRECTORY}/var/lib/zabbix/dbscripts:/var/lib/zabbix/dbscripts:ro
+   - ${DATA_DIRECTORY}/var/lib/zabbix/ssl/certs:/var/lib/zabbix/ssl/certs:ro
+   - ${DATA_DIRECTORY}/var/lib/zabbix/ssl/keys:/var/lib/zabbix/ssl/keys:ro
 #   - ${ENV_VARS_DIRECTORY}/.ZBX_DB_CA_FILE:/run/secrets/root-ca.pem:ro
 #   - ${ENV_VARS_DIRECTORY}/.ZBX_DB_CERT_FILE:/run/secrets/client-cert.pem:ro
 #   - ${ENV_VARS_DIRECTORY}/.ZBX_DB_KEY_FILE:/run/secrets/client-key.pem:ro
 #   - pgsql_socket:/var/run/postgresql
   command: init_db_only
   tmpfs: /tmp
-  env_file:
+  env_file: &server-pgsql-env
    - path: ${ENV_VARS_DIRECTORY}/.env_db_pgsql
      required: true
    - path: ${ENV_VARS_DIRECTORY}/.env_srv
      required: true
+   - path: ${ENV_VARS_DIRECTORY}/.env_srv_override
+     required: false
   secrets:
    - POSTGRES_USER
    - POSTGRES_PASSWORD
@@ -130,9 +135,7 @@ services:
    service: server
 #  volumes:
 #   - mysql_socket:/var/run/mysqld/
-  env_file:
-   - path: ${ENV_VARS_DIRECTORY}/.env_db_mysql
-     required: true
+  env_file: *server-mysql-env
   secrets:
    - MYSQL_USER
    - MYSQL_PASSWORD
@@ -155,9 +158,7 @@ services:
 #   - ${ENV_VARS_DIRECTORY}/.ZBX_DB_CERT_FILE:/run/secrets/client-cert.pem:ro
 #   - ${ENV_VARS_DIRECTORY}/.ZBX_DB_KEY_FILE:/run/secrets/client-key.pem:ro
 #   - pgsql_socket:/var/run/postgresql
-  env_file:
-   - path: ${ENV_VARS_DIRECTORY}/.env_db_pgsql
-     required: true
+  env_file: *server-pgsql-env
   secrets:
    - POSTGRES_USER
    - POSTGRES_PASSWORD
@@ -184,9 +185,11 @@ services:
    - ${DATA_DIRECTORY}/var/lib/zabbix/mibs:/var/lib/zabbix/mibs:ro
    - ${DATA_DIRECTORY}/var/lib/zabbix/ssl/certs:/var/lib/zabbix/ssl/certs:ro
    - ${DATA_DIRECTORY}/var/lib/zabbix/ssl/keys:/var/lib/zabbix/ssl/keys:ro
-   - ${DATA_DIRECTORY}/var/lib/zabbix/ssl/ssl_ca:/var/lib/zabbix/ssl/ssl_ca:rw
+   - ${DATA_DIRECTORY}/var/lib/zabbix/ssl/ssl_ca:/var/lib/zabbix/ssl/ssl_ca:ro
    - snmptraps:/var/lib/zabbix/snmptraps:ro
-  tmpfs: /tmp
+  tmpfs:
+   - /tmp
+   - /var/lib/zabbix/ssl/ssl_ca_internal
   ulimits:
    nproc: 65535
    nofile:
@@ -252,14 +255,20 @@ services:
   volumes:
    - /etc/localtime:/etc/localtime:ro
    - ${DATA_DIRECTORY}/var/lib/zabbix/enc:/var/lib/zabbix/enc:ro
+   - ${DATA_DIRECTORY}/var/lib/zabbix/ssl/certs:/var/lib/zabbix/ssl/certs:ro
+   - ${DATA_DIRECTORY}/var/lib/zabbix/ssl/keys:/var/lib/zabbix/ssl/keys:ro
 #   - mysql_socket:/var/run/mysqld/
   command: init_db_only
   tmpfs: /tmp
   env_file:
+   - path: ${ENV_VARS_DIRECTORY}/.env_prx
+     required: true
    - path: ${ENV_VARS_DIRECTORY}/.env_db_mysql_proxy
      required: true
    - path: ${ENV_VARS_DIRECTORY}/.env_prx_mysql
      required: true
+   - path: ${ENV_VARS_DIRECTORY}/.env_prx_mysql_override
+     required: false
   secrets:
    - MYSQL_USER
    - MYSQL_PASSWORD
@@ -655,7 +664,7 @@ services:
   attach: false
   read_only: true
   volumes:
-   - snmptraps:/var/lib/zabbix/snmptraps:rwz
+   - snmptraps:/var/lib/zabbix/snmptraps:rw,z
    - ${DATA_DIRECTORY}/var/lib/zabbix/snmptrapd_config:/var/lib/zabbix/snmptrapd_config:rw
    - ${DATA_DIRECTORY}/var/lib/zabbix/mibs:/var/lib/zabbix/mibs:ro
   deploy:
@@ -697,8 +706,8 @@ services:
   volumes:
    - ${DATA_DIRECTORY}/var/lib/zabbix/enc:/var/lib/zabbix/enc:ro
   tmpfs:
-   - /var/lib/zabbix/.config
    - /tmp
+   - /var/lib/zabbix/enc_internal
   security_opt:
    - seccomp:${ENV_VARS_DIRECTORY}/chrome_dp.json
   deploy:

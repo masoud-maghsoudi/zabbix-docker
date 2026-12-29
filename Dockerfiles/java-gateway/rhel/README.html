@@ -7,7 +7,6 @@
 <p>Zabbix Java Gateway performs native support for monitoring JMX applications. Java gateway accepts incoming connection from Zabbix server or Zabbix proxy and can only be used as a "passive proxy".</p>
 <hr>
 <h2>Zabbix Java Gateway images</h2>
-<p>Images are updated when new releases are published.</p>
 <hr>
 <h2>How to use this image</h2>
 <h3>Start <code>zabbix-java-gateway</code></h3>
@@ -45,7 +44,7 @@
 <p>This variable is used to specify log level. By default, value is <code>info</code>. The variable allows next values: <code>trace</code>, <code>debug</code>, <code>info</code>, <code>warn</code>, <code>error</code>, <code>all</code>, <code>off</code></p>
 <h4><code>ZBX_PROPERTIES_FILE</code></h4>
 <p>Name of properties file. Can be used to set additional properties using a key-value format in such a way that they are not visible on a command line or to overwrite existing ones.</p>
-<h4><code>ZBX_JAVA_OPTS</code></h4>
+<h4><code>JDK_JAVA_OPTIONS</code></h4>
 <p>Additional Java Virtual Machine (JVM) options for Zabbix Java Gateway, for example <code>-Xms128m -Xmx1g</code>.</p>
 <hr>
 <h3>Allowed volumes for the Zabbix Java Gateway container</h3>

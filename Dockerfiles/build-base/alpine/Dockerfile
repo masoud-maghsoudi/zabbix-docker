@@ -1,9 +1,9 @@
 # syntax=docker/dockerfile:1.6
-ARG OS_BASE_IMAGE=alpine:3.24
+ARG OS_BASE_IMAGE=alpine:3.25
 FROM ${OS_BASE_IMAGE}
 
 ARG MAJOR_VERSION=7.4
-ARG ZBX_VERSION=${MAJOR_VERSION}.14
+ARG ZBX_VERSION=${MAJOR_VERSION}.17
 
 ENV TERM=xterm \
     ZBX_VERSION=${ZBX_VERSION} \
@@ -20,7 +20,7 @@ LABEL org.opencontainers.image.authors="Alexey Pustovalov <alexey.pustovalov@zab
       org.opencontainers.image.licenses="AGPL-3.0-only" \
       org.opencontainers.image.source="https://github.com/zabbix/zabbix-docker" \
       org.opencontainers.image.title="Zabbix build base" \
-      org.opencontainers.image.url="https://zabbix.com/" \
+      org.opencontainers.image.url="https://hub.docker.com/r/zabbix/zabbix-build-base" \
       org.opencontainers.image.vendor="Zabbix SIA" \
       org.opencontainers.image.version="${ZBX_VERSION}"
 
@@ -31,6 +31,7 @@ RUN set -eux && \
             autoconf \
             automake \
             make \
+            fortify-headers \
             g++ \
             go \
             linux-headers \
@@ -38,6 +39,7 @@ RUN set -eux && \
             openjdk21-jre-headless \
             gettext \
             git \
+            jq \
             patch \
             c-ares-dev \
             curl-dev \

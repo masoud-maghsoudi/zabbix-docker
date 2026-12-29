@@ -34,16 +34,17 @@ REMOTE_ZBX_TAG ?= $(OS)-$(ZBX_VERSION)-latest
 # Local defaults (what bake builds)
 LOCAL_IMAGE_PREFIX ?=
 LOCAL_ZBX_TAG ?= $(OS)-$(ZBX_VERSION)-local
+ZBX_IMAGE_PREFIX ?= zabbix-
 
 # Optional multi-arch platforms: "linux/amd64,linux/arm64"
 PLATFORMS ?=
 
 # ---- Base images per OS ----
-ALPINE_BASE_IMAGE ?= alpine:3.24
+ALPINE_BASE_IMAGE ?= alpine:3.25
 CENTOS_BASE_IMAGE ?= quay.io/centos/centos:stream10-minimal
 OL_BASE_IMAGE ?= container-registry.oracle.com/os/oraclelinux:10-slim
 UBUNTU_BASE_IMAGE ?= ubuntu:resolute
-RHEL_BASE_IMAGE ?= registry.access.redhat.com/ubi10/ubi-minimal:10.2
+RHEL_BASE_IMAGE ?= registry.access.redhat.com/ubi10/ubi-minimal:10.3
 
 # Auto-select base image by OS (unless explicitly overridden)
 ifeq ($(origin OS_BASE_IMAGE), undefined)
@@ -64,7 +65,7 @@ endif
 
 # Compose / bake / image commands
 COMPOSE ?= $(CONTAINER) compose
-BAKE ?= $(CONTAINER) buildx bake
+BAKE ?= $(CONTAINER) buildx bake --provenance=false
 IMAGE ?= $(CONTAINER) image
 ENV_FILE ?= .env
 
@@ -79,10 +80,11 @@ BAKE_RUNTIME_MYSQL_ALL       := runtime-mysql-all
 BAKE_RUNTIME_MYSQL_MINIMAL   := runtime-mysql-minimal
 BAKE_RUNTIME_PGSQL_ALL       := runtime-pgsql-all
 BAKE_RUNTIME_PGSQL_MINIMAL   := runtime-pgsql-minimal
+BAKE_RUNTIME_SQLITE3         := runtime-sqlite3
 
 # Export for sub-make / shells
 export OS DB MAJOR_VERSION ZBX_VERSION GIT_BRANCH OS_BASE_IMAGE PLATFORMS
-export LOCAL_IMAGE_PREFIX LOCAL_ZBX_TAG REMOTE_IMAGE_PREFIX REMOTE_ZBX_TAG
+export LOCAL_IMAGE_PREFIX LOCAL_ZBX_TAG REMOTE_IMAGE_PREFIX REMOTE_ZBX_TAG ZBX_IMAGE_PREFIX
 export COMPOSE_PROFILES CONTAINER
 
 # Pick compose file based on DB
@@ -122,10 +124,9 @@ else ifeq ($(DB),pgsql)
   BAKE_RUNTIME_MINIMAL_GROUP := $(BAKE_RUNTIME_PGSQL_MINIMAL)
   BAKE_BUILDERS_GROUP        := $(BAKE_BUILDERS_PGSQL_GROUP)
 else ifeq ($(DB),sqlite3)
-  # No sqlite3 runtime groups listed in your target table; keep builders only.
   BAKE_BUILDERS_GROUP        := $(BAKE_BUILDERS_SQLITE3_GROUP)
-  BAKE_RUNTIME_ALL_GROUP     :=
-  BAKE_RUNTIME_MINIMAL_GROUP :=
+  BAKE_RUNTIME_ALL_GROUP     := $(BAKE_RUNTIME_SQLITE3)
+  BAKE_RUNTIME_MINIMAL_GROUP := $(BAKE_RUNTIME_SQLITE3)
 endif
 
 # ---- Guards ----
@@ -144,18 +145,19 @@ check-rhel-host:
 	fi
 
 # -------- Targets --------
+DIRECT_BAKE_TARGETS := base \
+	builders-common builders-mysql builders-pgsql builders-sqlite3 \
+	runtime-mysql-all runtime-mysql-minimal runtime-pgsql-all runtime-pgsql-minimal runtime-sqlite3
+
 .PHONY: help print-vars \
-	base builders-common builders-mysql builders-pgsql builders-sqlite3 builders \
-	runtime-mysql-all runtime-mysql-minimal runtime-pgsql-all runtime-pgsql-minimal \
+	$(DIRECT_BAKE_TARGETS) builders \
 	runtime-all runtime-minimal runtime \
 	build build-all \
 	up up-local down restart logs ps \
 	bake-target clean \
 	check-bake
 
-BAKE_MAKE_TARGETS := base builders-common builders-mysql builders-pgsql builders-sqlite3 builders \
-	runtime-mysql-all runtime-mysql-minimal runtime-pgsql-all runtime-pgsql-minimal \
-	runtime-all runtime-minimal bake-target
+BAKE_MAKE_TARGETS := $(DIRECT_BAKE_TARGETS) builders runtime-all runtime-minimal bake-target
 
 $(BAKE_MAKE_TARGETS): check-bake
 
@@ -164,15 +166,16 @@ help:
 	@echo "  make base                       # build build-base"
 	@echo "  make builders-common            # build database-independent components"
 	@echo "  make builders                    # build common + DB=$(DB) builders (mysql/pgsql/sqlite3)"
-	@echo "  make runtime-minimal             # build runtime-<db>-minimal (mysql/pgsql only)"
-	@echo "  make runtime-all                 # build runtime-<db>-all (mysql/pgsql only)"
-	@echo "  make build                       # base + builders + runtime-minimal (mysql/pgsql only)"
-	@echo "  make build-all                   # base + builders + runtime-all (mysql/pgsql only)"
+	@echo "  make runtime-minimal             # build the minimal runtime group for DB"
+	@echo "  make runtime-all                 # build the full runtime group for DB"
+	@echo "  make build                       # base + builders + minimal runtime group"
+	@echo "  make build-all                   # base + builders + full runtime group"
 	@echo "  make bake-target TARGET=server-mysql   # build a single bake target by name"
 	@echo ""
 	@echo "Compose:"
 	@echo "  make up                          # auto-detect Docker/Podman, then pull+up using REMOTE_* images"
 	@echo "  make up-local                    # build (minimal) then up using LOCAL_* images"
+	@echo "  make pull                        # pull images using REMOTE_* names and tags"
 	@echo ""
 	@echo "Common overrides:"
 	@echo "  make up CONTAINER=podman           # use Podman instead of Docker"
@@ -180,7 +183,7 @@ help:
 	@echo "  make build CONTAINER=docker         # build targets require Docker Buildx bake"
 	@echo "  make build DB=mysql"
 	@echo "  make build DB=pgsql"
-	@echo "  make builders DB=sqlite3"
+	@echo "  make build DB=sqlite3"
 	@echo "  make builders GIT_BRANCH=feature/custom-branch"
 	@echo "  make build OS=ubuntu OS_BASE_IMAGE=ubuntu:resolute"
 	@echo "  make build PLATFORMS=linux/amd64,linux/arm64"
@@ -220,49 +223,28 @@ check-bake:
 	esac
 
 # ---- Bake groups ----
-base: check-rhel-host
-	@echo "==> Bake group: $(BAKE_BASE_GROUP) (OS=$(OS))"
-	@$(bake_env) $(BAKE_BASE_GROUP)
+base: DIRECT_BAKE_GROUP = $(BAKE_BASE_GROUP)
+builders-common: DIRECT_BAKE_GROUP = $(BAKE_BUILDERS_COMMON_GROUP)
+builders-mysql: DIRECT_BAKE_GROUP = $(BAKE_BUILDERS_MYSQL_GROUP)
+builders-pgsql: DIRECT_BAKE_GROUP = $(BAKE_BUILDERS_PGSQL_GROUP)
+builders-sqlite3: DIRECT_BAKE_GROUP = $(BAKE_BUILDERS_SQLITE3_GROUP)
+runtime-mysql-all: DIRECT_BAKE_GROUP = $(BAKE_RUNTIME_MYSQL_ALL)
+runtime-mysql-minimal: DIRECT_BAKE_GROUP = $(BAKE_RUNTIME_MYSQL_MINIMAL)
+runtime-pgsql-all: DIRECT_BAKE_GROUP = $(BAKE_RUNTIME_PGSQL_ALL)
+runtime-pgsql-minimal: DIRECT_BAKE_GROUP = $(BAKE_RUNTIME_PGSQL_MINIMAL)
+runtime-sqlite3: DIRECT_BAKE_GROUP = $(BAKE_RUNTIME_SQLITE3)
 
-builders-common: check-rhel-host
-	@echo "==> Bake group: $(BAKE_BUILDERS_COMMON_GROUP) (OS=$(OS))"
-	@$(bake_env) $(BAKE_BUILDERS_COMMON_GROUP)
-
-builders-mysql: check-rhel-host
-	@echo "==> Bake group: $(BAKE_BUILDERS_MYSQL_GROUP) (OS=$(OS))"
-	@$(bake_env) $(BAKE_BUILDERS_MYSQL_GROUP)
-
-builders-pgsql: check-rhel-host
-	@echo "==> Bake group: $(BAKE_BUILDERS_PGSQL_GROUP) (OS=$(OS))"
-	@$(bake_env) $(BAKE_BUILDERS_PGSQL_GROUP)
-
-builders-sqlite3: check-rhel-host
-	@echo "==> Bake group: $(BAKE_BUILDERS_SQLITE3_GROUP) (OS=$(OS))"
-	@$(bake_env) $(BAKE_BUILDERS_SQLITE3_GROUP)
+$(DIRECT_BAKE_TARGETS): %: check-rhel-host
+	@echo "==> Bake group: $(DIRECT_BAKE_GROUP) (OS=$(OS))"
+	@$(bake_env) $(DIRECT_BAKE_GROUP)
 
 builders: check-rhel-host
 	@echo "==> Bake groups: $(BAKE_BUILDERS_COMMON_GROUP) + $(BAKE_BUILDERS_GROUP) (DB=$(DB), OS=$(OS))"
 	@$(bake_env) $(BAKE_BUILDERS_COMMON_GROUP) $(BAKE_BUILDERS_GROUP)
 
-runtime-mysql-all: check-rhel-host
-	@echo "==> Bake group: $(BAKE_RUNTIME_MYSQL_ALL) (OS=$(OS))"
-	@$(bake_env) $(BAKE_RUNTIME_MYSQL_ALL)
-
-runtime-mysql-minimal: check-rhel-host
-	@echo "==> Bake group: $(BAKE_RUNTIME_MYSQL_MINIMAL) (OS=$(OS))"
-	@$(bake_env) $(BAKE_RUNTIME_MYSQL_MINIMAL)
-
-runtime-pgsql-all: check-rhel-host
-	@echo "==> Bake group: $(BAKE_RUNTIME_PGSQL_ALL) (OS=$(OS))"
-	@$(bake_env) $(BAKE_RUNTIME_PGSQL_ALL)
-
-runtime-pgsql-minimal: check-rhel-host
-	@echo "==> Bake group: $(BAKE_RUNTIME_PGSQL_MINIMAL) (OS=$(OS))"
-	@$(bake_env) $(BAKE_RUNTIME_PGSQL_MINIMAL)
-
 runtime-all: check-rhel-host
 	@if [ -z "$(BAKE_RUNTIME_ALL_GROUP)" ]; then \
-	  echo "ERROR: runtime-all is not defined for DB=$(DB) (no runtime groups listed for sqlite3)."; \
+	  echo "ERROR: runtime-all is not defined for DB=$(DB)."; \
 	  exit 1; \
 	fi
 	@echo "==> Bake group: $(BAKE_RUNTIME_ALL_GROUP) (DB=$(DB), OS=$(OS))"
@@ -270,7 +252,7 @@ runtime-all: check-rhel-host
 
 runtime-minimal: check-rhel-host
 	@if [ -z "$(BAKE_RUNTIME_MINIMAL_GROUP)" ]; then \
-	  echo "ERROR: runtime-minimal is not defined for DB=$(DB) (no runtime groups listed for sqlite3)."; \
+	  echo "ERROR: runtime-minimal is not defined for DB=$(DB)."; \
 	  exit 1; \
 	fi
 	@echo "==> Bake group: $(BAKE_RUNTIME_MINIMAL_GROUP) (DB=$(DB), OS=$(OS))"
@@ -280,8 +262,13 @@ runtime-minimal: check-rhel-host
 runtime: runtime-minimal
 
 # Convenience: full build
-build: base builders runtime-minimal
-build-all: base builders runtime-all
+build: base
+	@$(MAKE) --no-print-directory builders
+	@$(MAKE) --no-print-directory runtime-minimal
+
+build-all: base
+	@$(MAKE) --no-print-directory builders
+	@$(MAKE) --no-print-directory runtime-all
 
 # Build a single bake target by name (not group)
 bake-target: check-rhel-host
@@ -304,6 +291,7 @@ up-local:
 
 # ---- Compose command sets ----
 COMPOSE_CMDS := pull down ps logs config restart start stop
+LOCAL_COMPOSE_CMDS := $(addprefix l-,$(filter-out pull,$(COMPOSE_CMDS)))
 
 define compose_remote
     @$(call compose_env,$(REMOTE_ZBX_TAG),$(REMOTE_IMAGE_PREFIX)) $(1)
@@ -313,21 +301,21 @@ define compose_local
     @$(call compose_env,$(LOCAL_ZBX_TAG),$(LOCAL_IMAGE_PREFIX)) $(1)
 endef
 
-.PHONY: $(COMPOSE_CMDS) l-$(COMPOSE_CMDS)
+.PHONY: $(COMPOSE_CMDS) $(LOCAL_COMPOSE_CMDS)
 
 $(COMPOSE_CMDS):
 	$(call compose_remote,$@ $(ARGS))
 
-l-%:
+$(LOCAL_COMPOSE_CMDS): l-%:
 	$(call compose_local,$* $(ARGS))
 
 # ---- Cleanup ----
 clean:
 	@echo "==> Removing local images for OS=$(OS) tag=$(LOCAL_ZBX_TAG) (best-effort)"
 	@$(IMAGE) rm -f \
-	  "$(LOCAL_IMAGE_PREFIX)build-base:$(LOCAL_ZBX_TAG)" \
-	  "$(LOCAL_IMAGE_PREFIX)build-common:$(LOCAL_ZBX_TAG)" \
-	  "$(LOCAL_IMAGE_PREFIX)build-mysql:$(LOCAL_ZBX_TAG)" \
-	  "$(LOCAL_IMAGE_PREFIX)build-pgsql:$(LOCAL_ZBX_TAG)" \
-	  "$(LOCAL_IMAGE_PREFIX)build-sqlite3:$(LOCAL_ZBX_TAG)" \
+	  "$(LOCAL_IMAGE_PREFIX)$(ZBX_IMAGE_PREFIX)build-base:$(LOCAL_ZBX_TAG)" \
+	  "$(LOCAL_IMAGE_PREFIX)$(ZBX_IMAGE_PREFIX)build-common:$(LOCAL_ZBX_TAG)" \
+	  "$(LOCAL_IMAGE_PREFIX)$(ZBX_IMAGE_PREFIX)build-mysql:$(LOCAL_ZBX_TAG)" \
+	  "$(LOCAL_IMAGE_PREFIX)$(ZBX_IMAGE_PREFIX)build-pgsql:$(LOCAL_ZBX_TAG)" \
+	  "$(LOCAL_IMAGE_PREFIX)$(ZBX_IMAGE_PREFIX)build-sqlite3:$(LOCAL_ZBX_TAG)" \
 	  2>/dev/null || true

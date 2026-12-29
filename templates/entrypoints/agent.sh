@@ -55,8 +55,7 @@ update_config() {
     unset ZBX_SERVER_HOST
     unset ZBX_SERVER_PORT
 
-    update_config_multiple_var "${ZABBIX_CONF_DIR}/zabbix_agentd_item_keys.conf" "DenyKey" "${ZBX_DENYKEY:-}"
-    update_config_multiple_var "${ZABBIX_CONF_DIR}/zabbix_agentd_item_keys.conf" "AllowKey" "${ZBX_ALLOWKEY:-}"
+    configure_item_key_rules "${ZABBIX_CONF_DIR}/zabbix_agentd_item_keys.conf"
 
     update_config_multiple_var "${ZABBIX_CONF_DIR}/zabbix_agentd_modules.conf" "LoadModule" "${ZBX_LOADMODULE:-}"
 
@@ -66,12 +65,7 @@ update_config() {
     file_process_from_env "${ZABBIX_INTERNAL_ENC_DIR}" "ZBX_TLSKEYFILE" "${ZBX_TLSKEYFILE:-}" "${ZBX_TLSKEY:-}"
     file_process_from_env "${ZABBIX_INTERNAL_ENC_DIR}" "ZBX_TLSPSKFILE" "${ZBX_TLSPSKFILE:-}" "${ZBX_TLSPSK:-}"
 
-    if [ "$(id -u)" -ne 0 ]; then
-        ZBX_USER="$(id -un)"
-        export ZBX_USER
-    else
-        export ZBX_ALLOWROOT=1
-    fi
+    configure_zabbix_user
 }
 
 prepare_service() {

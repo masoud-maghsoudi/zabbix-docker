@@ -2,15 +2,15 @@
 # escape=`
 ARG OS_BASE_IMAGE=mcr.microsoft.com/windows/servercore:ltsc2022
 
-ARG PCRE2_VERSION=10.47
-ARG OPENSSL_VERSION=4.0.1
-ARG GOLANG_VERSION=1.26.4
-ARG PWSH_VERSION=7.6.3
+ARG PCRE2_VERSION=10.50
+ARG OPENSSL_VERSION=4.0.4
+ARG GOLANG_VERSION=1.27.5
+ARG PWSH_VERSION=7.7.1
 
 ARG MSYSTEM=UCRT64
 
 ARG MAJOR_VERSION=7.4
-ARG ZBX_VERSION=${MAJOR_VERSION}.14
+ARG ZBX_VERSION=${MAJOR_VERSION}.17
 
 FROM ${OS_BASE_IMAGE} as src
 
@@ -21,22 +21,22 @@ ARG PWSH_VERSION
 
 ARG MSYSTEM
 
-ARG MINGW_URL=https://github.com/niXman/mingw-builds-binaries/releases/download/16.1.0-rt_v14-rev1/x86_64-16.1.0-release-win32-seh-ucrt-rt_v14-rev1.7z
+ARG MINGW_URL=https://github.com/niXman/mingw-builds-binaries/releases/download/16.2.0-rt_v14-rev1/x86_64-16.2.0-release-win32-seh-ucrt-rt_v14-rev1.7z
 ARG GOLANG_URL=https://go.dev/dl/go$GOLANG_VERSION.windows-amd64.zip
-ARG MSYS2_URL=https://github.com/msys2/msys2-installer/releases/download/2026-06-11/msys2-base-x86_64-20260611.sfx.exe
+ARG MSYS2_URL=https://github.com/msys2/msys2-installer/releases/download/2026-12-16/msys2-base-x86_64-20261216.sfx.exe
 
 ARG PCRE2_URL=https://github.com/PCRE2Project/pcre2/releases/download/pcre2-$PCRE2_VERSION/pcre2-$PCRE2_VERSION.zip
 ARG OPENSSL_URL=https://github.com/openssl/openssl/releases/download/openssl-$OPENSSL_VERSION/openssl-$OPENSSL_VERSION.tar.gz
 
 ARG PWSH_URL=https://github.com/PowerShell/PowerShell/releases/download/v$PWSH_VERSION/PowerShell-$PWSH_VERSION-win-x64.zip
 
-ADD --checksum=sha256:07ddb0d00b660459560ef82a9841da7705b27cd5dcca5a0d7b025a98eca29eca $PWSH_URL build_deps\pwsh.zip
-ADD --checksum=sha256:3ca8fb4630b07c419cbdd51f754e31363cfcfb83b3a5354d9e895c90be2cc345 $GOLANG_URL build_deps\go_lang.zip
-ADD --checksum=sha256:12d9b93100aa092831fa7931c57e58ec86946b1587907d20e2db81928c32a98a $MINGW_URL build_deps\mingw.7z
-ADD --checksum=sha256:c105946e64e08f099ac0e4647461ce762b95333ad211777666476a9a41451d65 $MSYS2_URL build_deps\msys2.sfx.exe
+ADD --checksum=sha256:8F4C3878C8DA9A5A599C23294FD585AB3C4269A4EC140CF18B7904CDCA132A48 $PWSH_URL build_deps\pwsh.zip
+ADD --checksum=sha256:d32fac0b088b92c35df5c230fd5e8a71f3b68c5196c5c53dd349cbcb989e1847 $GOLANG_URL build_deps\go_lang.zip
+ADD --checksum=sha256:c9ae8e4a3afa667b3301dd28c567109d174a0fa0856a2eeaa85a91b89569a50b $MINGW_URL build_deps\mingw.7z
+ADD --checksum=sha256:a05733f07e50a41649316ed7d850f50ecaf1750b2a1bfba3fd31f9d9dfe41024 $MSYS2_URL build_deps\msys2.sfx.exe
 
-ADD --checksum=sha256:d74c183c86c77248ad50017c7f45bae8f88106a6cca5d87ad09917e1c6fb0784 $PCRE2_URL build_src\pcre2.zip
-ADD --checksum=sha256:2db3f3a0d6ea4b59e1f094ace2c8cd536dffb87cdc39084c5afa1e6f7f37dd09 $OPENSSL_URL build_src\openssl.tar.gz
+ADD --checksum=sha256:01d18a10d51559709ba14d2a295c87aa51092b35bfa2be797f038aa545718815 $PCRE2_URL build_src\pcre2.zip
+ADD --checksum=sha256:88224ea8adb1e1802465e2c9095decc7ab8b44b55b9bcf734745bfc2acfa4cd2 $OPENSSL_URL build_src\openssl.tar.gz
 
 SHELL ["powershell", "-Command", "$ErrorActionPreference = 'Stop'; $ProgressPreference = 'SilentlyContinue';"]
 
@@ -67,7 +67,7 @@ RUN $env:BUILD_SRC = [string]::Format('{0}\build_src', $env:SystemDrive); `
     msys """sed -i -E '/^\[(clangarm64|mingw32|mingw64|clang64)\]/,/^Include/ s/^[^#]/#&/' /etc/pacman.conf"""; `
     msys 'pacman --noprogressbar --noconfirm -Syuu'; `
     msys 'pacman --noprogressbar --noconfirm -Syuu'; `
-    msys 'pacman --noprogressbar --sync --quiet --noconfirm mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-7zip git'; `
+    msys 'pacman --noprogressbar --sync --quiet --noconfirm mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-7zip git perl'; `
     msys 'pacman --noprogressbar --noconfirm -Scc'; `
     msys 'rm -rf /usr/share/man/* /usr/share/doc/* /usr/share/locale/*'; `
     msys 'rm -rf /$MSYSTEM/usr/share/man/* /$MSYSTEM/usr/share/doc/* /$MSYSTEM/usr/share/locale/*'; `
@@ -122,7 +122,7 @@ ENV ZBX_VERSION=$ZBX_VERSION `
 LABEL org.opencontainers.image.title="Zabbix agent 2 build base for Windows" `
       org.opencontainers.image.authors="Alexey Pustovalov <alexey.pustovalov@zabbix.com>" `
       org.opencontainers.image.vendor="Zabbix SIA" `
-      org.opencontainers.image.url="https://zabbix.com/" `
+      org.opencontainers.image.url="https://hub.docker.com/r/zabbix/zabbix-build-base" `
       org.opencontainers.image.description="Zabbix build base image contains all required packages to build Zabbix agent 2 images" `
       org.opencontainers.image.licenses="AGPL-3.0-only" `
       org.opencontainers.image.documentation="https://www.zabbix.com/documentation/${MAJOR_VERSION}/manual/installation/containers" `
@@ -161,6 +161,9 @@ RUN Set-Location -Path $env:SystemDrive\.; `
     `
     Write-Host 'Verifying install ("git -v") ...'; `
     git --version; `
+    `
+    Write-Host 'Verifying install ("perl -v") ...'; `
+    perl -v; `
     `
     Write-Host 'Build environment is ready...';
 

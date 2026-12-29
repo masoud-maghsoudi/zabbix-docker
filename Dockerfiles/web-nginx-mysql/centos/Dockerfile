@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1.6
 ARG OS_BASE_IMAGE=quay.io/centos/centos:stream10-minimal
 ARG MAJOR_VERSION=7.4
-ARG ZBX_VERSION=${MAJOR_VERSION}.14
+ARG ZBX_VERSION=${MAJOR_VERSION}.17
 ARG BUILD_BASE_IMAGE=zabbix-build-common:centos-${ZBX_VERSION}
 
 FROM ${BUILD_BASE_IMAGE} AS builder
@@ -49,13 +49,14 @@ LABEL org.opencontainers.image.authors="Alexey Pustovalov <alexey.pustovalov@zab
       com.zabbix.product.revision="${ZBX_PRODUCT_REVISION}" \
       org.opencontainers.image.source="https://github.com/zabbix/zabbix-docker" \
       org.opencontainers.image.title="Zabbix web-interface (Nginx, MySQL)" \
-      org.opencontainers.image.url="https://zabbix.com/" \
+      org.opencontainers.image.url="https://hub.docker.com/r/zabbix/zabbix-web-nginx-mysql" \
       org.opencontainers.image.vendor="Zabbix SIA" \
       org.opencontainers.image.version="${ZBX_VERSION}"
 
 
 COPY --from=clean_builder /tmp/zabbix-${ZBX_VERSION}/ui ${ZABBIX_WWW_ROOT}/
 COPY --from=clean_builder /tmp/zabbix-${ZBX_VERSION}-output/web/conf ${ZABBIX_CONF_DIR}/web/
+COPY --from=clean_builder /tmp/zabbix-${ZBX_VERSION}-output/web/sbom/ /usr/share/doc/zabbix/sbom/
 COPY conf/etc/ /etc/
 
 RUN --mount=type=tmpfs,target=/var/lib/dnf/ \
@@ -68,16 +69,16 @@ RUN --mount=type=tmpfs,target=/var/lib/dnf/ \
             gzip \
             jq \
             shadow-utils \
+            tzdata \
             nginx \
-            php-fpm \
-            php-bcmath \
-            php-curl \
-            php-gd \
-            php-json \
-            php-ldap \
-            php-mbstring \
-            php-mysqlnd \
-            php-xml \
+            php8.4-fpm \
+            php8.4-bcmath \
+            php8.4-common \
+            php8.4-gd \
+            php8.4-ldap \
+            php8.4-mbstring \
+            php8.4-mysqlnd \
+            php8.4-xml \
             mysql8.4" && \
     microdnf -y install \
             --disablerepo="*" \
@@ -112,9 +113,8 @@ RUN --mount=type=tmpfs,target=/var/lib/dnf/ \
     ln -sf /dev/stderr /var/log/nginx/error.log && \
     ln -sf "${ZABBIX_CONF_DIR}/web/zabbix.conf.php" "${ZABBIX_WWW_ROOT}/conf/zabbix.conf.php" && \
     ln -sf "${ZABBIX_CONF_DIR}/web/maintenance.inc.php" "${ZABBIX_WWW_ROOT}/conf/maintenance.inc.php" && \
-    awk "/display/ && /true/ {gsub(/^[ \t]+|[ \t]+$/, \"\", \$0); print \$0}" "${ZABBIX_WWW_ROOT}/include/locales.inc.php" | \
-        cut -d"'" -f 2 | sort -u | \
-        xargs -r -I '{}' bash -c 'echo "{}" && localedef -c -i {} -f UTF-8 {}.UTF-8 2>/dev/null' && \
+    awk -F"'" '/display/ && /true/ {print $2}' "${ZABBIX_WWW_ROOT}/include/locales.inc.php" | \
+        xargs -r -I '{}' localedef -c -i '{}' -f UTF-8 '{}.UTF-8' && \
     FIX_PERM_LIST="\
         ${ZABBIX_CONF_DIR}/ \
         ${ZABBIX_WWW_ROOT}/modules/ \
@@ -127,7 +127,6 @@ RUN --mount=type=tmpfs,target=/var/lib/dnf/ \
     chown --quiet -R zabbix:0 ${FIX_PERM_LIST} && \
     chmod -R g=u ${FIX_PERM_LIST} && \
     microdnf -y remove \
-            findutils \
             glibc-locale-source \
             gzip \
             shadow-utils
@@ -141,7 +140,7 @@ RUN --mount=from=entrypoints,target=/tmp/entrypoints,ro \
 HEALTHCHECK --interval=1m30s --timeout=3s --retries=3 --start-period=40s --start-interval=5s \
     CMD curl -f http://localhost:8080/ping || exit 1
 
-EXPOSE 8080/tcp 8443/tcp
+EXPOSE 8080/tcp 8081/tcp 8443/tcp
 
 WORKDIR ${ZABBIX_WWW_ROOT}
 

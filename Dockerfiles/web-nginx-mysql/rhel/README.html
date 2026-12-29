@@ -7,7 +7,6 @@
 <p>Zabbix web interface is a part of Zabbix software. It is used to manage resources under monitoring and view monitoring statistics.</p>
 <hr>
 <h2>Zabbix web interface images</h2>
-<p>Images are updated when new releases are published.</p>
 <p>Zabbix web interface available in four editions:</p>
 <ul>
 <li>Zabbix web-interface based on Apache2 web server with MySQL database support</li>
@@ -66,7 +65,7 @@
 <h3>Environment Variables</h3>
 <p>When you start the <code>zabbix-web-nginx-mysql</code> image, you can adjust the configuration of the Zabbix web interface by passing one or more environment variables on the <code>podman run</code> command line.</p>
 <h4><code>ZBX_SERVER_HOST</code></h4>
-<p>This variable is IP or DNS name of Zabbix server. By default, value is <code>zabbix-server</code>.</p>
+<p>This variable is IP or DNS name of Zabbix server. By default, the variable is not set and the web interface uses the address of the active Zabbix server node stored in the database (see <code>ZBX_NODEADDRESS</code> of Zabbix server image). Keep it unset for Zabbix server HA clusters; set it to always connect to one specific Zabbix server.</p>
 <h4><code>ZBX_SERVER_PORT</code></h4>
 <p>This variable is port Zabbix server listening on. By default, value is <code>10051</code>.</p>
 <h4><code>DB_SERVER_HOST</code></h4>
@@ -81,7 +80,7 @@
     -v ./.MYSQL_USER:/run/secrets/MYSQL_USER \
     -e MYSQL_USER_FILE=/run/secrets/MYSQL_USER \
     -v ./.MYSQL_PASSWORD:/run/secrets/MYSQL_PASSWORD \
-    -e MYSQL_PASSWORD_FILE=/var/run/secrets/MYSQL_PASSWORD \
+    -e MYSQL_PASSWORD_FILE=/run/secrets/MYSQL_PASSWORD \
     -e PHP_TZ=&quot;some-timezone&quot; \
     -d registry.connect.redhat.com/zabbix/zabbix-web-mysql-74:tag
 </code></pre>
@@ -90,6 +89,8 @@
 printf &quot;zabbix&quot; | podman secret create MYSQL_PASSWORD -
 podman run \
     --name some-zabbix-web-nginx-mysql \
+    --secret MYSQL_USER \
+    --secret MYSQL_PASSWORD \
     -e DB_SERVER_HOST=&quot;some-mysql-server&quot; \
     -e MYSQL_USER_FILE=/run/secrets/MYSQL_USER \
     -e MYSQL_PASSWORD_FILE=/run/secrets/MYSQL_PASSWORD \
